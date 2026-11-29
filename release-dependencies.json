@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "package": "lamina-units",
+  "siblings": {},
+  "scientific_evidence": [
+    "Reviewed source integration, 29 November 2026; numerical test/reference inputs are retained in this source tree."
+  ]
+}

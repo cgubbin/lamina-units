@@ -1,17 +1,15 @@
-# Publish lamina-units to crates.io when a version tag (v<version>) is pushed,
-# with trusted publishing: no stored token.
+# Tags invoke the only publisher. Version/dependency PRs must already be reviewed.
 name: release
-
 on:
   push:
     tags: ["v*"]
-
 permissions:
   contents: read
-
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   publish:
-    name: Publish to crates.io
     runs-on: ubuntu-latest
     environment: crates-io
     permissions:
@@ -19,24 +17,46 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@v4
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - name: Check the tag matches the crate version
+        with:
+          path: lamina-units
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check tag and load pinned inputs
+        id: deps
+        working-directory: lamina-units
         run: |
-          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "lamina-units") | .version')
-          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
-            echo "tag $GITHUB_REF_NAME does not match lamina-units $version" >&2
-            exit 1
-          fi
-
-      - name: Dry run
-        run: cargo publish --locked --dry-run
-
+          python3 .scripts/release_metadata.py tag --tag "$GITHUB_REF_NAME"
+          python3 .scripts/release_metadata.py outputs
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Verify pinned sources
+        working-directory: lamina-units
+        run: python3 .scripts/release_metadata.py verify
+      - name: Scientific and regression source tests
+        working-directory: lamina-units
+        shell: bash
+        run: cargo test --locked --profile release --all-targets --all-features 2>&1 | tee "$RUNNER_TEMP/lamina-units-source-tests.log"
+      - name: Verify the registry-only archive
+        working-directory: lamina-units
+        shell: bash
+        run: bash .scripts/check-package.sh 2>&1 | tee "$RUNNER_TEMP/lamina-units-package-tests.log"
+      - name: Record source and artifact evidence
+        if: always()
+        working-directory: lamina-units
+        run: python3 .scripts/release_metadata.py record --output "$RUNNER_TEMP/lamina-units-evidence" --artifacts target/package
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lamina-units-release-evidence
+          path: |
+            ${{ runner.temp }}/lamina-units-evidence/
+            ${{ runner.temp }}/lamina-units-*-tests.log
+            lamina-units/release-dependencies.json
+            lamina-units/target/package/*.crate
       - uses: rust-lang/crates-io-auth-action@v1
         id: auth
-
-      - name: Publish
-        run: cargo publish --locked
+      - name: Publish validated archive
+        working-directory: lamina-units
+        run: cargo publish -p lamina-units --locked
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
